@@ -27,6 +27,33 @@ pip install -r requirements.txt
 Please get OpenAI API Key from https://platform.openai.com/account/api-keys
 
 Please download the t5-3b model from [t5-3b](https://huggingface.co/google-t5/t5-3b) and put all the files in the folder `t5-3b/`. 
+
+### Running with vLLM (local inference)
+
+Instead of OpenAI, you can run inference locally using [vLLM](https://github.com/vllm-project/vllm).
+
+**1. Start the vLLM server:**
+```bash
+python -m vllm.entrypoints.openai.api_server \
+    --model <your-model-name-or-path> \
+    --port 8000
+```
+Example with a Llama model:
+```bash
+python -m vllm.entrypoints.openai.api_server \
+    --model meta-llama/Llama-3.1-8B-Instruct \
+    --port 8000
+```
+
+**2. Run any script with `--vllm_model` pointing to the model served:**
+```bash
+python CMT_scripts/1-1que_2que.py \
+    --vllm_url http://localhost:8000/v1 \
+    --vllm_model meta-llama/Llama-3.1-8B-Instruct \
+    --dataset MOH-X
+```
+
+The `--vllm_url` defaults to `http://localhost:8000/v1`, so you only need to set `--vllm_model` when the server is running locally on port 8000.
 ### Datasets
 Our experiments are based on sampled MOH and TroFi datasets, which are in the folder `data/`. Please refer to our paper for more details about these datasets. 
 

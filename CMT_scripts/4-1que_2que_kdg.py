@@ -7,9 +7,7 @@ import csv
 import numpy as np
 from itertools import combinations
 import random
-import openai
-
-openai.api_key = "your_openai_key"
+from openai import OpenAI
 
 
 
@@ -92,6 +90,8 @@ def parse_option():
     parser.add_argument('--sentence_similar_ratio', default=2.0, type=float)
     parser.add_argument('--temp', default=1.0, type=float)
     parser.add_argument('--add_kdg_number', default=3, type=int)
+    parser.add_argument('--vllm_url', default='http://localhost:8000/v1', type=str, help='vLLM server URL')
+    parser.add_argument('--vllm_model', default=None, type=str, help='Model name served by vLLM (overrides inferred model)')
     args, unparsed = parser.parse_known_args()
     return args
 
@@ -101,6 +101,9 @@ def main(args):
 
     _model = args.data_dir.split('/')[-2]
     args._model = _model
+    if args.vllm_model:
+        _model = args.vllm_model
+    client = OpenAI(base_url=args.vllm_url, api_key="EMPTY")
     args.baseline = args.baseline + '-' + str(args.temp) +  '-vrto' + str(args.vote_ratio)+ '-sim' + str(args.sentence_similar_ratio) + '-' + str(args.vote_number) + '-' + str(args.add_kdg_number)
     dataloader = Data_Processor(args)
 
@@ -211,71 +214,63 @@ def main(args):
 
             if not flag_basic_consis:
                 prompt_basic = knowledge_list[0] + '\n' + 'Taking the knowledge provided above into account, please answer the following question:\n' + source_domain_prompt.replace('[pos]', pos_to_word[pos_tag.lower()]).replace('[target_word]', target_word)
-                if args._model in ['gpt-3.5-turbo-0613']:
-                    dialogs = [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt_basic}
-                        ]
-                    response = openai.ChatCompletion.create(
+                dialogs = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt_basic}
+                    ]
+                response = client.chat.completions.create(
                     model=_model,
                     messages=dialogs,
-                        # max_tokens=10,
-                        n=args.add_kdg_number,
-                        temperature=args.temp,
-                    )
-                    answers_res = []
-                    for answer_add_i in range(args.add_kdg_number):
-                        answers_res.append(response['choices'][answer_add_i]['message']['content'])
-                    answer_adds[0] = answers_res  
-                    
+                    # max_tokens=10,
+                    n=args.add_kdg_number,
+                    temperature=args.temp,
+                )
+                answers_res = []
+                for answer_add_i in range(args.add_kdg_number):
+                    answers_res.append(response.choices[answer_add_i].message.content)
+                answer_adds[0] = answers_res  
+                
             
-                    for answer_res in answers_res:
-                        flag_refuse_answer_res = False
-                        for refuse_to_answer_phrase in refuse_to_answer_list:
-                            if refuse_to_answer_phrase in answer_res.lower():
-                                flag_refuse_answer_res = True
-                                break
-                        if flag_refuse_answer_res == False:
-                            first_answer_final = answer_res
+                for answer_res in answers_res:
+                    flag_refuse_answer_res = False
+                    for refuse_to_answer_phrase in refuse_to_answer_list:
+                        if refuse_to_answer_phrase in answer_res.lower():
+                            flag_refuse_answer_res = True
                             break
-
-                else:
-                    print('no such model')
+                    if flag_refuse_answer_res == False:
+                        first_answer_final = answer_res
+                        break
 
 
             if not flag_contextual_consis:
                 prompt_contextual = knowledge_list[1] + '\n' + 'Taking the knowledge provided above into account, please answer the following question:\n' + target_domain_prompt.replace('[sentence]', sentence_add_punch).replace('[target_word]', target_word)
-                if args._model in ['gpt-3.5-turbo-0613']:
-                    dialogs = [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt_contextual}
-                        ]
-                    response = openai.ChatCompletion.create(
+                dialogs = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt_contextual}
+                    ]
+                response = client.chat.completions.create(
                     model=_model,
                     messages=dialogs,
-                        # max_tokens=10,
-                        n=args.add_kdg_number,
-                        temperature=args.temp,
-                    )
-                    answers_res = []
-                    for answer_add_i in range(args.add_kdg_number):
-                        answers_res.append(response['choices'][answer_add_i]['message']['content'])
-                    answer_adds[1] = answers_res
+                    # max_tokens=10,
+                    n=args.add_kdg_number,
+                    temperature=args.temp,
+                )
+                answers_res = []
+                for answer_add_i in range(args.add_kdg_number):
+                    answers_res.append(response.choices[answer_add_i].message.content)
+                answer_adds[1] = answers_res
 
 
 
-                    for answer_res in answers_res:
-                        flag_refuse_answer_res = False
-                        for refuse_to_answer_phrase in refuse_to_answer_list:
-                            if refuse_to_answer_phrase in answer_res.lower():
-                                flag_refuse_answer_res = True
-                                break
-                        if flag_refuse_answer_res == False:
-                            second_answer_final = answer_res
+                for answer_res in answers_res:
+                    flag_refuse_answer_res = False
+                    for refuse_to_answer_phrase in refuse_to_answer_list:
+                        if refuse_to_answer_phrase in answer_res.lower():
+                            flag_refuse_answer_res = True
                             break
-
-                else:
-                    print('no such model')
+                    if flag_refuse_answer_res == False:
+                        second_answer_final = answer_res
+                        break
 
             new_samples.append(sample[:7]+ [str(dialogs)] + [str(answers)] + [str(answer_adds)] + sample[10:] + [first_answer_final, second_answer_final])
             head = ['sentence','label','target_position','target_word','pos_tag','gloss','eg_sent','questions', 'answers', 'answers_kdg', 'answer1_extract', 'answer2_extract', 'answer1_sim_score', 'answer2_sim_score', 'answer1_final','answer2_final']

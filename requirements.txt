@@ -1,4 +1,8 @@
-torch==1.12.1
-transformers==4.28.1
+torch>=2.0.0
+transformers>=4.36.0
 numpy
 tqdm
+openai>=1.0.0
+vllm>=0.4.0
+scikit-learn
+sentencepiece

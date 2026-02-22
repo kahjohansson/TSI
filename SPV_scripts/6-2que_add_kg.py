@@ -7,9 +7,8 @@ import csv
 import numpy as np
 from itertools import combinations
 import copy
-import openai
+from openai import OpenAI
 import random
-openai.api_key = "your_openai_key"
 
 
 
@@ -122,6 +121,8 @@ def parse_option():
     parser.add_argument('--temp', default=1.0, type=float)
     parser.add_argument('--add_kdg_number', default=3, type=int)
     parser.add_argument('--_model', default='gpt-3.5-turbo-0613', type=str, help='''gpt-3.5-turbo-0613''')
+    parser.add_argument('--vllm_url', default='http://localhost:8000/v1', type=str, help='vLLM server URL')
+    parser.add_argument('--vllm_model', default=None, type=str, help='Model name served by vLLM (overrides inferred model)')
     args, unparsed = parser.parse_known_args()
     return args
 
@@ -131,6 +132,9 @@ def main(args):
 
     _model = args.data_dir.split('/')[-2]
     args._model = _model
+    if args.vllm_model:
+        _model = args.vllm_model
+    client = OpenAI(base_url=args.vllm_url, api_key="EMPTY")
     args.baseline = args.baseline + '-' + str(args.temp) +  '-vrto' + str(args.vote_ratio)+ '-sim' + str(args.sentence_similar_ratio) + '-' + str(args.vote_number) + '-' + str(args.add_kdg_number)
     dataloader = Data_Processor(args)
     vote_baseline_number = round(args.vote_number * args.vote_ratio)
@@ -171,37 +175,34 @@ def main(args):
                 # need knowledge
                 prompt_contrast = second_question_prompt.replace('[target_word]', target_word).replace('[sentence]', sentence_add_punch)
                 prompt_second_add_knowledge = knowledge_list[1] + '\n' + 'Taking the knowledge provided above into account, please answer the following question:\n' + first_prompt_context.replace('[sentence]', sentence_add_punch).replace('[target_word]', target_word).replace('[pos]', pos_to_word[pos_tag.lower()]) + first_answer + '\n\n'  + prompt_contrast
-                if args._model in ['gpt-3.5-turbo-0613']:
-                    dialogs = [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt_second_add_knowledge}
-                        ]
-                    response = openai.ChatCompletion.create(
+                dialogs = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt_second_add_knowledge}
+                    ]
+                response = client.chat.completions.create(
                     model=_model,
                     messages=dialogs,
-                        # max_tokens=10,
-                        n=args.add_kdg_number,
-                        temperature=args.temp,
-                    )
-                    answers_res = []
-                    for answer_add_i in range(args.add_kdg_number):
-                        answers_res.append(response['choices'][answer_add_i]['message']['content'])
-                    answer_adds.append(answers_res) 
-                    
+                    # max_tokens=10,
+                    n=args.add_kdg_number,
+                    temperature=args.temp,
+                )
+                answers_res = []
+                for answer_add_i in range(args.add_kdg_number):
+                    answers_res.append(response.choices[answer_add_i].message.content)
+                answer_adds.append(answers_res) 
+                
 
-                    final_second_answer_text = exist_refuse_to_answer(answers_res)
+                final_second_answer_text = exist_refuse_to_answer(answers_res)
 
-                    if final_second_answer_text != '':
-                        second_answer_index = return_relation_exist(final_second_answer_text)
-                        if second_answer_index == 1:
-                            second_final_answer = 'exist'
-                        elif second_answer_index == 0:
-                            second_final_answer = 'non-exist'
-                        else:
-                            second_final_answer = ''
+                if final_second_answer_text != '':
+                    second_answer_index = return_relation_exist(final_second_answer_text)
+                    if second_answer_index == 1:
+                        second_final_answer = 'exist'
+                    elif second_answer_index == 0:
+                        second_final_answer = 'non-exist'
+                    else:
+                        second_final_answer = ''
 
-                else:
-                    print('no such model')
             new_samples.append(sample[:7]+ [str(dialogs)] + [str(answers)] + [str(answer_adds)] + sample[10:] + [second_final_answer])
             head = ['sentence','label','target_position','target_word','pos_tag','gloss','eg_sent','question', 'answer', 'answer_add', 'soure_domain_list', 'soure_domain_list_score', 'first_answer_final','second_answer_final']
             dataloader.write_dataset(file, head, new_samples)

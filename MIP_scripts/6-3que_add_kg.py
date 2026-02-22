@@ -7,9 +7,8 @@ import csv
 import numpy as np
 from itertools import combinations
 import copy
-import openai
+from openai import OpenAI
 import random
-openai.api_key = "your_openai_key"
 
 
 
@@ -124,6 +123,8 @@ def parse_option():
     parser.add_argument('--temp', default=1.0, type=float)
     parser.add_argument('--add_kdg_number', default=3, type=int)
     parser.add_argument('--_model', default='gpt-3.5-turbo-0613', type=str, help='''gpt-3.5-turbo-0613''')
+    parser.add_argument('--vllm_url', default='http://localhost:8000/v1', type=str, help='vLLM server URL')
+    parser.add_argument('--vllm_model', default=None, type=str, help='Model name served by vLLM (overrides inferred model)')
     args, unparsed = parser.parse_known_args()
     return args
 
@@ -133,6 +134,9 @@ def main(args):
 
     _model = args.data_dir.split('/')[-2]
     args._model = _model
+    if args.vllm_model:
+        _model = args.vllm_model
+    client = OpenAI(base_url=args.vllm_url, api_key="EMPTY")
     args.baseline = args.baseline + '-' + str(args.temp) +  '-vrto' + str(args.vote_ratio)+ '-sim' + str(args.sentence_similar_ratio) + '-' + str(args.vote_number) + '-' + str(args.add_kdg_number)
 
     dataloader = Data_Processor(args)
@@ -176,27 +180,24 @@ def main(args):
             else:
                 # need knowledge
                 prompt_third_add_knowledge = knowledge_list[2] + '\n' + 'Taking the knowledge provided above into account, please answer the following question:\n' + prompt_third.replace('[pos]', pos_to_word[pos_tag.lower()]).replace('[target_word]', target_word)
-                if args._model in ['gpt-3.5-turbo-0613']:
-                    dialogs = [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt_third_add_knowledge}
-                        ]
-                    response = openai.ChatCompletion.create(
+                dialogs = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt_third_add_knowledge}
+                    ]
+                response = client.chat.completions.create(
                     model=_model,
                     messages=dialogs,
-                        # max_tokens=10,
-                        n=args.add_kdg_number,
-                        temperature=args.temp,
-                    )
-                    answers_res = []
-                    for answer_add_i in range(args.add_kdg_number):
-                        answers_res.append(response['choices'][answer_add_i]['message']['content'])
-                    answer_adds.append(answers_res) 
-                    
+                    # max_tokens=10,
+                    n=args.add_kdg_number,
+                    temperature=args.temp,
+                )
+                answers_res = []
+                for answer_add_i in range(args.add_kdg_number):
+                    answers_res.append(response.choices[answer_add_i].message.content)
+                answer_adds.append(answers_res) 
+                
 
-                    third_final_answer = exist_refuse_to_answer(answers_res)
-                else:
-                    print('no such model')
+                third_final_answer = exist_refuse_to_answer(answers_res)
             new_samples.append(sample[:7]+ [str(dialogs)] + [str(answers)] + [str(answer_adds)] + sample[10:] + [third_final_answer])
             head = ['sentence','label','target_position','target_word','pos_tag','gloss','eg_sent','questions', 'answers', 'answers_kdg', 'answer1_extract', 'answer2_extract', 'answer1_sim_score', 'answer2_sim_score', 'answer1_final','answer2_final','answer3_final']
             dataloader.write_dataset(file, head, new_samples)

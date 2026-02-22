@@ -7,9 +7,8 @@ import csv
 import numpy as np
 from itertools import combinations
 import copy
-import openai
+from openai import OpenAI
 import random
-openai.api_key = "your_openai_key"
 
 
 
@@ -90,6 +89,8 @@ def parse_option():
     parser.add_argument('--temp', default=1.0, type=float)
     parser.add_argument('--add_kdg_number', default=3, type=int)
     parser.add_argument('--_model', default='gpt-3.5-turbo-0613', type=str, help='''gpt-3.5-turbo-0613''')
+    parser.add_argument('--vllm_url', default='http://localhost:8000/v1', type=str, help='vLLM server URL')
+    parser.add_argument('--vllm_model', default=None, type=str, help='Model name served by vLLM (overrides --_model)')
     args, unparsed = parser.parse_known_args()
     return args
 
@@ -98,7 +99,8 @@ def parse_option():
 def main(args):
 
 
-    _model = args._model
+    _model = args.vllm_model if args.vllm_model else args._model
+    client = OpenAI(base_url=args.vllm_url, api_key="EMPTY")
     args.baseline = args.baseline + '-' + str(args.temp) +  '-vrto' + str(args.vote_ratio)+ '-sim' + str(args.sentence_similar_ratio) + '-' + str(args.vote_number) + '-' + str(args.add_kdg_number)
     dataloader = Data_Processor(args)
     
@@ -121,29 +123,22 @@ def main(args):
             
             prompt_contrast = second_question_prompt.replace('[target_word]', target_word).replace('[sentence]', sentence_add_punch)
             prompt_sentence_context = first_prompt_context.replace('[sentence]', sentence_add_punch).replace('[target_word]', target_word).replace('[pos]', pos_to_word[pos_tag.lower()]) 
-            if args._model in ['gpt-3.5-turbo-0613']:
+            dialogs = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt_sentence_context + first_answer_final + '\n\n' + prompt_contrast}
+                    ]
 
-                dialogs = [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": prompt_sentence_context + first_answer_final + '\n\n' + prompt_contrast}
-                        ]
-
-
-                response = openai.ChatCompletion.create(
+            response = client.chat.completions.create(
                 model=_model,
                 messages=dialogs,
-                    # max_tokens=10,
-                    n=args.vote_number,
-                    temperature=args.temp
-                )
-                answers_res = []
-                for answer_add_i in range(args.vote_number):
-                    answers_res.append(response['choices'][answer_add_i]['message']['content'])
-                answers.append(answers_res)
-                    
-
-            else:
-                print('no such model')
+                # max_tokens=10,
+                n=args.vote_number,
+                temperature=args.temp,
+            )
+            answers_res = []
+            for answer_add_i in range(args.vote_number):
+                answers_res.append(response.choices[answer_add_i].message.content)
+            answers.append(answers_res)
 
             new_samples.append(sample[:7]+ [sample[8] + str(dialogs)] + [str(answers)] + [str(answer_adds)] + sample[10:])
             head = ['sentence','label','target_position','target_word','pos_tag','gloss','eg_sent','questions', 'answers', 'answers_kdg', 'answer1_extract', 'answer1_sim_score', 'answer1_final']

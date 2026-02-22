@@ -4,9 +4,7 @@
 import argparse
 import os
 import csv
-import openai
-
-openai.api_key = "your_openai_key"
+from openai import OpenAI
 
 
 class Data_Processor:
@@ -73,6 +71,8 @@ def parse_option():
     parser.add_argument('--output_path', default='results/', type=str)
     parser.add_argument('--_model', default='gpt-3.5-turbo-0613', type=str, help='''gpt-3.5-turbo-0613''')
     parser.add_argument('--N_o', default=5, type=int)
+    parser.add_argument('--vllm_url', default='http://localhost:8000/v1', type=str, help='vLLM server URL')
+    parser.add_argument('--vllm_model', default=None, type=str, help='Model name served by vLLM (overrides --_model)')
     args, unparsed = parser.parse_known_args()
     return args
 
@@ -81,8 +81,9 @@ def parse_option():
 def main(args):
 
 
-    args.method = args.method + '-' + str(args.temp) 
-    _model = args._model
+    args.method = args.method + '-' + str(args.temp)
+    _model = args.vllm_model if args.vllm_model else args._model
+    client = OpenAI(base_url=args.vllm_url, api_key="EMPTY")
     dataloader = Data_Processor(args)
 
     for file in dataset_to_fileList[args.dataset]:
@@ -106,15 +107,15 @@ def main(args):
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": questions[question_index]}
                     ]
-                response = openai.ChatCompletion.create(
-                model=_model,
-                messages=dialogs,
+                response = client.chat.completions.create(
+                    model=_model,
+                    messages=dialogs,
                     # max_tokens=10,
                     n=args.N_o,
                     temperature=args.temp,
                 )
                 for add_i in range(args.N_o):
-                    answers[question_index].append(response['choices'][add_i]['message']['content'])
+                    answers[question_index].append(response.choices[add_i].message.content)
             
             new_samples.append([sentence,label,target_position,target_word,pos_tag,gloss,eg_sent,str(questions),str(answers),str(answers_kdg)])
             head = ['sentence','label','target_position','target_word','pos_tag','gloss','eg_sent','questions', 'answers', 'answers_kdg']
